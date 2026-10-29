@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.1
+
+- Follows the program language (ten languages).
+
 ## 1.1.0
 
 - Works with the separate menu window (POEFixer 366): the host hands the plugin the right drawing context for its settings tab and for its overlay.

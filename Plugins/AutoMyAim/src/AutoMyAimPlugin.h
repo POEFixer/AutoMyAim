@@ -27,7 +27,7 @@ public:
 
 private:
     // Why the aim is or is not moving the cursor right now (drives the status
-    // chip and the settings header; no strings are built per frame).
+    // chip and the settings header; StateText is its text in the program language).
     enum class State {
         Off,            // neither held nor toggled
         Binding,        // a key was just bound and is still held
@@ -56,6 +56,8 @@ private:
     float Rnd01();
     // A fresh worker frame (the overlay and diagnostics use it), else nullptr.
     const AutoMyAim::AimFrame* FreshFrame() const;
+    // The last target readout as text in the program language (drawing thread).
+    std::string TargetDebugText() const;
 
     // A worker frame older than this (or than four update intervals) is not acted on.
     static constexpr unsigned long long kFrameMaxAgeMs = 150;
@@ -100,7 +102,7 @@ private:
 
     // The last worker frame the tick used (overlay and diagnostics read it).
     std::shared_ptr<const AutoMyAim::AimFrame> m_frame;
-    std::string m_targetDebug;
+    AutoMyAim::TargetReadout m_targetDebug;
     uint64_t    m_debugSeq = 0;
 
     uint32_t m_rng = 0x1234567u;

@@ -95,6 +95,12 @@
     <ClInclude Include="src\ipc\Coordination.h">
       <Filter>src\ipc</Filter>
     </ClInclude>
+    <ClInclude Include="src\lang_en.generated.h">
+      <Filter>src</Filter>
+    </ClInclude>
+    <ClInclude Include="src\ui\UiText.h">
+      <Filter>src\ui</Filter>
+    </ClInclude>
     <ClInclude Include="lib\nlohmann\json.hpp">
       <Filter>lib</Filter>
     </ClInclude>

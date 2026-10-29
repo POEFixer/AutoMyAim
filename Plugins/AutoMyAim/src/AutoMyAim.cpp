@@ -3,6 +3,13 @@
 // Auto My Aim, originally created by Omer Faruk ARPA
 // (https://github.com/omrfarukarpa/poefixer-automyaim), maintained by POEFixer.
 // Licensed under the GNU General Public License v3.0 (see LICENSE).
+//
+// Texts follow the program language (PluginI18n.h): lang/<code>.json next to the
+// DLL, English compiled in through lang_en.generated.h (python
+// tools/plugin_i18n/gen.py Plugins/AutoMyAim after editing lang/en.json).
+#include "../../../POEFixer/plugin_sdk/PluginSDK.h"
+#include "lang_en.generated.h"   // once per DLL, after PluginSDK.h
+
 #include "AutoMyAimPlugin.h"
 
 #include "common/GameGates.h"
@@ -15,6 +22,7 @@
 #include <cstdio>
 
 namespace {
+namespace I18n = PluginSDK::I18n;
 unsigned long long NowMs() { return ::GetTickCount64(); }
 }  // namespace
 
@@ -26,15 +34,15 @@ bool AutoMyAimPlugin::WantsOverlay() const {
 
 const char* AutoMyAimPlugin::StateText(State s) {
     switch (s) {
-        case State::Off:       return "Idle";
-        case State::Binding:   return "Key set: release it";
-        case State::NotInGame: return "Waiting for the game";
-        case State::MenuOpen:  return "Paused: POEFixer menu open";
-        case State::PanelOpen: return "Paused: item panel open";
-        case State::Picking:   return "Paused: picking loot";
-        case State::Dead:      return "Paused: dead";
-        case State::NoTarget:  return "No target";
-        case State::Aiming:    return "Aiming";
+        case State::Off:       return I18n::Tr("state_idle");
+        case State::Binding:   return I18n::Tr("state_binding");
+        case State::NotInGame: return I18n::Tr("state_not_in_game");
+        case State::MenuOpen:  return I18n::Tr("state_menu_open");
+        case State::PanelOpen: return I18n::Tr("state_panel_open");
+        case State::Picking:   return I18n::Tr("state_picking");
+        case State::Dead:      return I18n::Tr("state_dead");
+        case State::NoTarget:  return I18n::Tr("state_no_target");
+        case State::Aiming:    return I18n::Tr("state_aiming");
     }
     return "";
 }
@@ -203,7 +211,7 @@ void AutoMyAimPlugin::FrameTick() {
     m_frame = frame;
     if (frame->seq != m_debugSeq) {
         m_debugSeq = frame->seq;
-        if (!frame->debug.empty()) m_targetDebug = frame->debug;
+        if (frame->debug.valid) m_targetDebug = frame->debug;
     }
     // A frame from the area the player just left: wait for the next pass.
     if (ctx()->Game.GetAreaChangeCounter() != frame->areaCounter) { SetIdle(State::NoTarget); return; }
@@ -277,6 +285,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
 POEFIXER_PLUGIN_INFO(
     "AutoMyAim",
     "Auto My Aim",
-    "1.1.0",
+    "1.1.1",
     "Omer Faruk ARPA, POEFixer",
     "Moves the cursor onto the best monster near you while you hold a key or after a toggle, so skills cast at it; line of sight, rarity and life priority.")

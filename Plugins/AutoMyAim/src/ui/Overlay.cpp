@@ -5,12 +5,38 @@
 #include "../common/GameGates.h"
 #include "../common/OverlayDraw.h"
 #include "../common/ImGuiText.h"
+#include "UiText.h"
 
 #include <imgui.h>
 
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <string>
+
+namespace I18n = PluginSDK::I18n;
+
+std::string AutoMyAimPlugin::TargetDebugText() const {
+    const AutoMyAim::TargetReadout& r = m_targetDebug;
+    if (!r.valid) return {};
+    static constexpr const char* kRarity[] = {I18n::Key("rarity_normal"), I18n::Key("rarity_magic"),
+                                              I18n::Key("rarity_rare"), I18n::Key("rarity_unique")};
+    const char* rarity = I18n::Tr(kRarity[std::clamp(r.rarity, 0, 3)]);
+    std::string text = I18n::TrF("readout_head", {{"rarity", rarity}, {"distance", AmaText::Num("%.0f", r.distance)}});
+    text += " | ";
+    // The Targetable component's flags under their SDK member names (never translated).
+    if (r.hasTargetable)
+        text += AmaText::Num("IsTargetable %d, IsHighlightable %d, HiddenFromPlayer %d", r.targetable ? 1 : 0,
+                             r.highlightable ? 1 : 0, r.hidden ? 1 : 0);
+    else
+        text += I18n::Tr("readout_no_targetable");
+    text += '\n';
+    // Buff names are the game's own ids.
+    std::string buffs = r.buffs.empty() ? std::string(I18n::Tr("readout_buffs_none")) : r.buffs;
+    if (r.buffsCut) buffs += ", ...";
+    text += I18n::TrF("readout_buffs", {{"buffs", buffs}});
+    return text;
+}
 
 void AutoMyAimPlugin::DrawUI() {
     if (!m_enabled || !ctx()->ImGuiContext) return;
@@ -36,12 +62,13 @@ void AutoMyAimPlugin::DrawUI() {
                          1, scale, GetName(), state, stateCol, m_settings.overlayOpacity);
     }
 
-    if (m_settings.debugShowTarget && m_hasTarget && !m_targetDebug.empty()) {
+    if (m_settings.debugShowTarget && m_hasTarget && m_targetDebug.valid) {
         // Below the target marker, inside a dark panel, wrapped at 34 em.
+        const std::string readout = TargetDebugText();
         ImFont* font = ImGui::GetFont();
         const float size = std::floor(ImGui::GetFontSize() * scale);
         const float wrap = size * 34.0f;
-        const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, wrap, m_targetDebug.c_str());
+        const ImVec2 ts = font->CalcTextSizeA(size, FLT_MAX, wrap, readout.c_str());
         const ImVec2 padv = PluginUi::PanelPadding();
         const float pad = std::max(padv.x, std::floor(size * 0.4f));
         const PluginSDK::ScreenSize disp = ctx()->Game.GetScreenSize();
@@ -50,7 +77,7 @@ void AutoMyAimPlugin::DrawUI() {
         x = std::clamp(x, pad, std::max(pad, disp.Width - ts.x - pad * 2.0f));
         y = std::clamp(y, pad, std::max(pad, disp.Height - ts.y - pad * 2.0f));
         PluginUi::Panel(dl, ImVec2(x - pad, y - pad), ImVec2(x + ts.x + pad, y + ts.y + pad), 0.85f);
-        dl->AddText(font, size, ImVec2(x, y), IM_COL32(150, 225, 150, 255), m_targetDebug.c_str(), nullptr, wrap);
+        dl->AddText(font, size, ImVec2(x, y), IM_COL32(150, 225, 150, 255), readout.c_str(), nullptr, wrap);
     }
 }
 

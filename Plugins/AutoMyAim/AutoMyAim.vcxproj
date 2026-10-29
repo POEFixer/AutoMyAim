@@ -104,6 +104,8 @@
     <ClInclude Include="src\game\RayCaster.h" />
     <ClInclude Include="src\input\Win32Input.h" />
     <ClInclude Include="src\ipc\Coordination.h" />
+    <ClInclude Include="src\lang_en.generated.h" />
+    <ClInclude Include="src\ui\UiText.h" />
     <ClInclude Include="lib\nlohmann\json.hpp" />
     <ClInclude Include="..\..\POEFixer\plugin_sdk\PluginAbi.h" />
     <ClInclude Include="..\..\POEFixer\plugin_sdk\PluginSDK.h" />

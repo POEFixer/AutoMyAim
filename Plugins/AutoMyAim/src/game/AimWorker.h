@@ -1,8 +1,8 @@
 // AimWorker.h - Auto My Aim's target worker: every game read of the aim loop
 // runs here, off the render thread. While the aim key is held (or the toggle
 // is on) it takes the monster snapshot, keeps the line-of-sight terrain,
-// weighs the monsters, checks line of sight and buffs, builds the optional
-// target readout and publishes an immutable AimFrame. While the plugin only
+// weighs the monsters, checks line of sight and buffs, reads the optional
+// target readout (the drawing thread words it) and publishes an immutable AimFrame. While the plugin only
 // waits for its key it keeps the item-panel gate fresh, so the first press
 // already has an answer. The frame tick on the render thread only re-projects
 // the chosen monster and sends the cursor move.
@@ -42,6 +42,18 @@ inline unsigned long long SteadyMs() {
                                                .count());
 }
 
+// The aimed monster's readout (diagnostics option): the worker reads it, the
+// drawing thread turns it into text in the program language.
+struct TargetReadout {
+    bool valid = false;
+    int rarity = 0;                 // 0 normal, 1 magic, 2 rare, 3 unique
+    float distance = 0.f;           // map cells
+    bool hasTargetable = false;     // the Targetable component was read
+    bool targetable = false, highlightable = false, hidden = false;
+    std::string buffs;              // the game's buff names, comma separated; empty: none
+    bool buffsCut = false;          // more buffs than shown
+};
+
 // One published pass. Never modified after publication.
 struct AimFrame {
     enum class Result { NotInGame, Dead, NoTarget, Aiming };
@@ -55,7 +67,7 @@ struct AimFrame {
     float playerWX = 0.f, playerWY = 0.f, playerWZ = 0.f;
     int candidates = 0;             // hostile monsters in range and on screen
     bool terrainLoaded = false;     // line-of-sight terrain available
-    std::string debug;              // target readout (diagnostics option), else empty
+    TargetReadout debug;            // target readout (diagnostics option), else not valid
 };
 
 class AimWorker {
@@ -132,7 +144,7 @@ private:
         m_wasArmed = false;
         m_debugTarget = 0;
         m_debugAt = 0;
-        m_debug.clear();
+        m_debug = {};
         std::lock_guard<std::mutex> lk(m_outMutex);
         m_frame.reset();
     }
@@ -301,36 +313,34 @@ private:
         Publish(std::move(frame));
     }
 
-    // Rebuilt when the target changes or every kDebugRefreshMs, not every pass.
-    const std::string& TargetDebug(const Target& t, unsigned long long now) {
-        if (t.id == m_debugTarget && !m_debug.empty() && now - m_debugAt < kDebugRefreshMs) return m_debug;
+    // Re-read when the target changes or every kDebugRefreshMs, not every pass.
+    const TargetReadout& TargetDebug(const Target& t, unsigned long long now) {
+        if (t.id == m_debugTarget && m_debug.valid && now - m_debugAt < kDebugRefreshMs) return m_debug;
         m_debugTarget = t.id;
         m_debugAt = now;
-        const char* rar = t.rarity == 3 ? "Unique" : t.rarity == 2 ? "Rare" : t.rarity == 1 ? "Magic" : "Normal";
-        char head[200];
+        TargetReadout r;
+        r.valid = true;
+        r.rarity = t.rarity;
+        r.distance = t.distance;
         if (t.targetableAddr) {
             const PluginSDK::Targetable tg = m_ctx->Components.ReadTargetable(t.targetableAddr);
-            std::snprintf(head, sizeof(head), "%s, %.0f cells | targetable %d, highlightable %d, hidden %d", rar,
-                          t.distance, tg.IsTargetable ? 1 : 0, tg.IsHighlightable ? 1 : 0,
-                          tg.HiddenFromPlayer ? 1 : 0);
-        } else {
-            std::snprintf(head, sizeof(head), "%s, %.0f cells | targetable: n/a", rar, t.distance);
+            r.hasTargetable = true;
+            r.targetable = tg.IsTargetable;
+            r.highlightable = tg.IsHighlightable;
+            r.hidden = tg.HiddenFromPlayer;
         }
-        m_debug = head;
-        std::string names;
         if (t.buffsAddr) {
             for (const auto& b : m_ctx->Components.EnumerateBuffs(t.buffsAddr)) {
                 if (b.Name.empty()) continue;
-                if (!names.empty()) names += ", ";
-                names += b.Name;
-                if (names.size() > 280) {
-                    names += ", ...";
+                if (!r.buffs.empty()) r.buffs += ", ";
+                r.buffs += b.Name;
+                if (r.buffs.size() > 280) {
+                    r.buffsCut = true;
                     break;
                 }
             }
         }
-        m_debug += "\nBuffs: ";
-        m_debug += names.empty() ? std::string("(none)") : names;
+        m_debug = std::move(r);
         return m_debug;
     }
 
@@ -372,7 +382,7 @@ private:
     bool m_wasArmed = false;
     uint32_t m_debugTarget = 0;
     unsigned long long m_debugAt = 0;
-    std::string m_debug;
+    TargetReadout m_debug;
 };
 
 }  // namespace AutoMyAim
