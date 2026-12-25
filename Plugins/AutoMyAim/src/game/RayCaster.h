@@ -11,9 +11,8 @@ namespace AutoMyAim {
 
 class RayCaster {
 public:
-    // Picks up a new grid when the host swapped it. The host parses the new
-    // area's grid some time after the area-change event, so the handle is
-    // polled (a cheap pointer compare) instead of trusted at the event.
+    // Picks up a new grid when the host swapped it. The host parses a new area's
+    // grid some time after the area changed, so the handle is polled.
     void Poll(const PluginSDK::Context* ctx) {
         if (!ctx) return;
         PluginSDK::WalkableGridHandle cur = ctx->Terrain.GetWalkableGrid();

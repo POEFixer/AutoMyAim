@@ -96,6 +96,7 @@
     <ClInclude Include="src\common\GameGates.h" />
     <ClInclude Include="src\common\PanelGate.h" />
     <ClInclude Include="src\common\OverlayDraw.h" />
+    <ClInclude Include="src\common\RingTrace.h" />
     <ClInclude Include="src\common\ImGuiText.h" />
     <ClInclude Include="src\config\Settings.h" />
     <ClInclude Include="src\game\Aim.h" />

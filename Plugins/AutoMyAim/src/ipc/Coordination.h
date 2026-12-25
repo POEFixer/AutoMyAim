@@ -1,20 +1,16 @@
 // Coordination.h - the loot-pickup busy channel between Pick My Loot and
 // Auto My Aim. The two plugin copies of this file are identical.
 //
-// Protocol (unchanged since the original 1.0.x releases, so old and new
-// builds of either plugin keep talking to each other in both directions):
+// The protocol must never change: every released build of either plugin, the
+// original 1.0.x included, talks to every other in both directions.
 //   - a pagefile-backed mapping named  Local\PoeFixer_PickMyLoot_Busy
 //   - layout  { uint32 magic = 0x504D4C31 ('PML1'); 4 bytes padding;
 //               uint64 pickBusyUntilTick }   (16 bytes, natural x64 alignment)
 //   - pickBusyUntilTick is a GetTickCount64() value: Pick My Loot writes
 //     "now + N ms" while it moves the cursor or clicks; Auto My Aim pauses while
 //     GetTickCount64() < pickBusyUntilTick. Writing 0 releases the cursor at once.
-//
-// Hardening over the original: 64-bit reads and writes are atomic
-// (Interlocked*), a mapping that carries a foreign non-zero magic is left alone
-// (the channel reports itself unavailable instead of overwriting it), and a
-// deadline further than kMaxBusyMs in the future is ignored so a stale or
-// corrupt value can never pause aiming for long.
+//     A deadline further than kMaxBusyMs ahead is ignored, so a corrupt value can
+//     never pause aiming for long.
 #pragma once
 
 #include <Windows.h>
@@ -43,8 +39,8 @@ public:
         if (!m_map) return;
         m_p = static_cast<Shared*>(::MapViewOfFile(m_map, FILE_MAP_ALL_ACCESS, 0, 0, sizeof(Shared)));
         if (!m_p) return;
-        // A new mapping is zero-filled: claim it. A mapping that already carries
-        // our magic is shared as is. Anything else belongs to someone else.
+        // A new mapping is zero-filled: claim it. One with our magic is shared as is;
+        // any other magic is somebody else's mapping and is left alone.
         const LONG prev = ::InterlockedCompareExchange(reinterpret_cast<volatile LONG*>(&m_p->magic),
                                                        static_cast<LONG>(kMagic), 0);
         m_ok = (prev == 0 || static_cast<uint32_t>(prev) == kMagic);

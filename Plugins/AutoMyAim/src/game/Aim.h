@@ -1,7 +1,5 @@
-// Aim.h - target selection. Works on a monster-only snapshot (the host filters
-// entities before copying their strings), weights every hostile monster in
-// range, and returns the best one that is on screen, in line of sight and not
-// carrying a blacklisted buff.
+// Aim.h - target selection: weights every hostile monster in range and on screen
+// and returns the best one in line of sight and without a blacklisted buff.
 #pragma once
 
 #include "../../../../POEFixer/plugin_sdk/PluginSDK.h"
@@ -49,10 +47,9 @@ inline std::vector<std::string> ParseBlacklist(const std::string& src) {
     return out;
 }
 
-// Weight of one monster: closeness (0..1 from the edge of the range to the
-// player) squared times the distance weight, plus rarity and life bonuses that
-// also fade with distance, so a far rare never beats a monster in your face by
-// much unless you ask for it.
+// Weight of one monster: closeness (0 at the edge of the range, 1 at the player)
+// squared times the distance weight, plus rarity and life bonuses that fade
+// linearly with the distance.
 inline float TargetWeight(const AutoMyAimConfig::Settings& s, float dist, float maxDist, int rarity,
                           int hp, int maxHp, int es, int maxEs) {
     const float raw = maxDist > 0.f ? 1.f - dist / maxDist : 0.f;
@@ -125,7 +122,6 @@ public:
             t.worldZ = e.WorldZ;
             t.screenX = sx;
             t.screenY = sy;
-            t.onScreen = true;
             t.distance = dist;
             t.rarity = e.Rarity;
             t.buffsAddr = e.Components.Buffs;
@@ -143,24 +139,36 @@ public:
             m_buffMemo.clear();
         }
         const bool useBlacklist = s.skipBlacklistedBuffs && !m_blacklist.empty();
-        if (m_buffMemo.size() > 512) m_buffMemo.clear();
+        // Only what is out of date goes: the passes below rely on earlier answers.
+        if (m_buffMemo.size() > 512)
+            std::erase_if(m_buffMemo, [nowMs](const auto& e) { return nowMs - e.second.at >= kBuffMemoMs; });
 
-        // Line of sight and buffs are checked best-first and only until a
-        // target passes, so a big pack costs a handful of checks, not one each.
-        int checks = 0;
+        // Line of sight and buffs are checked best-first and only until a target
+        // passes. Line of sight is a short walk over a grid held in this process and
+        // has no limit; buffs are game reads, so a pass makes at most
+        // kMaxBuffReadsPerPass and leaves the rest to the next passes, which find
+        // the earlier answers in the memo.
+        int buffReads = 0;
         for (const Target& t : m_targets) {
-            if (++checks > kMaxChecksPerPass) break;  // a pathological pack: try again next tick
             if (s.useLineOfSight &&
                 !rc.HasLineOfSight(pxi, pyi, static_cast<int>(t.gridX), static_cast<int>(t.gridY), s.losBlockBelow))
                 continue;
-            if (useBlacklist && HasBlacklistedBuff(ctx, t, nowMs)) continue;
+            if (useBlacklist && t.buffsAddr) {
+                const BuffMemo* memo = FreshMemo(t, nowMs);
+                if (!memo) {
+                    if (buffReads >= kMaxBuffReadsPerPass) continue;
+                    ++buffReads;
+                    memo = &ReadBuffs(ctx, t, nowMs);
+                }
+                if (memo->blocked) continue;
+            }
             return &t;
         }
         return nullptr;
     }
 
 private:
-    static constexpr int kMaxChecksPerPass = 64;
+    static constexpr int kMaxBuffReadsPerPass = 64;
     static constexpr unsigned long long kBuffMemoMs = 400;
 
     struct BuffMemo {
@@ -169,10 +177,14 @@ private:
         bool blocked = false;
     };
 
-    bool HasBlacklistedBuff(const PluginSDK::Context* ctx, const Target& t, unsigned long long nowMs) {
-        if (!t.buffsAddr) return false;
+    const BuffMemo* FreshMemo(const Target& t, unsigned long long nowMs) const {
+        const auto it = m_buffMemo.find(t.id);
+        if (it == m_buffMemo.end() || it->second.buffsAddr != t.buffsAddr) return nullptr;
+        return nowMs - it->second.at < kBuffMemoMs ? &it->second : nullptr;
+    }
+
+    const BuffMemo& ReadBuffs(const PluginSDK::Context* ctx, const Target& t, unsigned long long nowMs) {
         BuffMemo& m = m_buffMemo[t.id];
-        if (m.buffsAddr == t.buffsAddr && m.at != 0 && nowMs - m.at < kBuffMemoMs) return m.blocked;
         m.buffsAddr = t.buffsAddr;
         m.at = nowMs;
         m.blocked = false;
@@ -184,7 +196,7 @@ private:
                 break;
             }
         }
-        return m.blocked;
+        return m;
     }
 
     std::vector<Target> m_targets;

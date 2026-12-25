@@ -71,6 +71,9 @@
     <ClInclude Include="src\common\OverlayDraw.h">
       <Filter>src\common</Filter>
     </ClInclude>
+    <ClInclude Include="src\common\RingTrace.h">
+      <Filter>src\common</Filter>
+    </ClInclude>
     <ClInclude Include="src\common\ImGuiText.h">
       <Filter>src\common</Filter>
     </ClInclude>

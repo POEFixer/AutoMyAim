@@ -1,7 +1,6 @@
-// UiText.h - Auto My Aim's text helpers over PluginI18n.h (included by
-// PluginSDK.h): every text a user reads is a key of lang/en.json, looked up on
-// the drawing thread. Numbers are formatted here, in code, into named TrF
-// arguments; a translation is never a printf format.
+// UiText.h - Auto My Aim's text helpers over PluginI18n.h: every text a user reads is
+// a key of lang/en.json, looked up on the drawing thread. Numbers are formatted in
+// code into named TrF arguments; a translation is never a printf format.
 #pragma once
 
 #include "../../../../POEFixer/plugin_sdk/PluginSDK.h"
@@ -16,7 +15,7 @@ namespace AmaText {
 
 namespace I18n = PluginSDK::I18n;
 
-// printf for a TrF argument: Num("%.0f", cells). The format is code, never a translation.
+// printf for a TrF argument: Num("%.0f", cells).
 inline std::string Num(_In_z_ _Printf_format_string_ const char* format, ...) {
     char buf[128];
     va_list args;

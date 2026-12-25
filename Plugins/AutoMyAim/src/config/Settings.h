@@ -1,8 +1,6 @@
-// Settings.h - Auto My Aim configuration: defaults, ranges, load and save.
-// File: <plugin folder>/config/settings.json, the same file and keys the
-// original plugin used, so existing settings carry over. Unknown or malformed
-// values fall back to the default one field at a time; saving is atomic. A file
-// that cannot be read or parsed is never overwritten behind the user's back.
+// Settings.h - Auto My Aim configuration. File: <plugin
+// folder>/config/settings.json with the original plugin's keys, so its users keep
+// their settings: never rename a key.
 #pragma once
 
 #include "../common/FileUtil.h"
@@ -96,9 +94,8 @@ struct Settings {
         overlayOpacity = std::clamp(overlayOpacity, 0.3f, 1.0f);
     }
 
-    // A file that exists but cannot be read or parsed leaves the defaults in
-    // place and is reported (Unreadable / Corrupt, the latter also copied to
-    // settings.json.corrupt) so the caller can hold its writes (PfIo::SaveGuard).
+    // Anything but Loaded leaves the defaults in place. After Unreadable or Corrupt
+    // the caller must hold its writes (PfIo::SaveGuard).
     PfIo::LoadStatus Load(const std::filesystem::path& dir) {
         const std::filesystem::path path = SettingsPath(dir);
         std::string text;
@@ -149,7 +146,8 @@ struct Settings {
         return PfIo::LoadStatus::Loaded;
     }
 
-    bool Save(const std::filesystem::path& dir) const {
+    // `error`: the Windows error code when it returns false.
+    bool Save(const std::filesystem::path& dir, DWORD* error = nullptr) const {
         if (dir.empty()) return false;
         nlohmann::json j;
         j["aim_key"] = aimKey;
@@ -182,7 +180,7 @@ struct Settings {
         j["overlay_scale"] = overlayScale;
         j["overlay_opacity"] = overlayOpacity;
         j["colors"] = {{"target", PfIo::ColorToJson(targetColor)}, {"range", PfIo::ColorToJson(rangeColor)}};
-        return PfIo::WriteTextFileAtomic(SettingsPath(dir), PfIo::DumpJson(j));
+        return PfIo::WriteTextFileAtomic(SettingsPath(dir), PfIo::DumpJson(j), error);
     }
 };
 

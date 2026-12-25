@@ -5,8 +5,8 @@
 // Licensed under the GNU General Public License v3.0 (see LICENSE).
 //
 // Texts follow the program language (PluginI18n.h): lang/<code>.json next to the
-// DLL, English compiled in through lang_en.generated.h (python
-// tools/plugin_i18n/gen.py Plugins/AutoMyAim after editing lang/en.json).
+// DLL, English compiled in; after editing lang/en.json run python
+// tools/plugin_i18n/gen.py Plugins/AutoMyAim.
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
 #include "lang_en.generated.h"   // once per DLL, after PluginSDK.h
 
@@ -19,7 +19,7 @@
 
 #include <algorithm>
 #include <cmath>
-#include <cstdio>
+#include <string>
 
 namespace {
 namespace I18n = PluginSDK::I18n;
@@ -38,7 +38,10 @@ const char* AutoMyAimPlugin::StateText(State s) {
         case State::Binding:   return I18n::Tr("state_binding");
         case State::NotInGame: return I18n::Tr("state_not_in_game");
         case State::MenuOpen:  return I18n::Tr("state_menu_open");
+        case State::HostBusy:  return I18n::Tr("state_paused_host");
         case State::PanelOpen: return I18n::Tr("state_panel_open");
+        case State::GamePaused: return I18n::Tr("state_paused_game");
+        case State::TreeOpen:  return I18n::Tr("state_paused_tree");
         case State::Picking:   return I18n::Tr("state_picking");
         case State::Dead:      return I18n::Tr("state_dead");
         case State::NoTarget:  return I18n::Tr("state_no_target");
@@ -52,37 +55,24 @@ void AutoMyAimPlugin::EnsureLoaded() {
     const std::filesystem::path dir = DirectoryPath();
     if (dir.empty()) return;
     const PfIo::LoadStatus st = m_settings.Load(dir);
-    m_saveGuard.OnLoad(st);
+    m_saveGuard.OnLoad(st, NowMs());
     if (st == PfIo::LoadStatus::Corrupt)
         ctx()->Log.Warn("Auto My Aim: config/settings.json is not valid JSON - kept as settings.json.corrupt; "
                         "running on defaults, nothing is saved until a setting is changed");
     else if (st == PfIo::LoadStatus::Unreadable)
         ctx()->Log.Warn("Auto My Aim: config/settings.json exists but could not be read - running on defaults "
-                        "without overwriting it; it is read again later");
+                        "without overwriting it; it is read again every second");
     m_loaded = true;
 }
 
 void AutoMyAimPlugin::MarkDirty() {
-    m_dirty = true;
-    m_dirtyAt = NowMs();
-    m_saveGuard.OnUserChange();  // the user's own change may replace an unreadable file
+    m_save.OnChange(NowMs());
+    m_saveGuard.OnUserChange();
     PushSettings();
 }
 
 void AutoMyAimPlugin::PushSettings() {
     m_worker.SetSettings(std::make_shared<const AutoMyAimConfig::Settings>(m_settings));
-}
-
-void AutoMyAimPlugin::RetrySettingsLoad(const std::filesystem::path& dir) {
-    AutoMyAimConfig::Settings fresh;
-    const PfIo::LoadStatus st = fresh.Load(dir);
-    if (st == PfIo::LoadStatus::Unreadable) return;  // still locked: try again at the next save
-    if (st == PfIo::LoadStatus::Loaded) {
-        m_settings = std::move(fresh);
-        PushSettings();
-        ctx()->Log.Info("Auto My Aim: config/settings.json could be read now - its settings are in use");
-    }
-    m_saveGuard.OnLoad(st);
 }
 
 void AutoMyAimPlugin::OnKeyBound(int vk) {
@@ -139,8 +129,20 @@ void AutoMyAimPlugin::OnDisable() {
 void AutoMyAimPlugin::SaveSettings() {
     if (!m_loaded) return;
     const std::filesystem::path dir = DirectoryPath();
-    if (m_saveGuard.ShouldRetryLoad()) RetrySettingsLoad(dir);
-    if (m_saveGuard.MayWrite() && m_settings.Save(dir)) m_dirty = false;
+    const PfIo::SaveReport report =
+        PfIo::SaveSettingsFile(m_settings, dir, AutoMyAimConfig::Settings::SettingsPath(dir), m_saveGuard, m_save, NowMs());
+    if (report.adopted) {
+        PushSettings();
+        ctx()->Log.Info("Auto My Aim: config/settings.json could be read now - its settings are in use");
+    }
+    if (report.corrupt)
+        ctx()->Log.Warn("Auto My Aim: config/settings.json is not valid JSON - kept as settings.json.corrupt");
+    if (report.movedAside)
+        ctx()->Log.Warn("Auto My Aim: config/settings.json still cannot be read - kept as settings.json.unreadable, the "
+                        "settings changed meanwhile are saved in a new file");
+    if (report.writeFailed)
+        ctx()->Log.Warn(("Auto My Aim: config/settings.json could not be written (Windows error " +
+                         std::to_string(report.error) + ") - the settings stay in use, the file is tried again").c_str());
 }
 
 void AutoMyAimPlugin::SetIdle(State s) {
@@ -157,39 +159,49 @@ float AutoMyAimPlugin::Rnd01() {
 
 const AutoMyAim::AimFrame* AutoMyAimPlugin::FreshFrame() const {
     if (!m_frame) return nullptr;
-    const unsigned long long now = AutoMyAim::SteadyMs();
-    if (now < m_frame->timeMs || now - m_frame->timeMs > 1000) return nullptr;
-    return m_frame.get();
+    return PfGates::AgeMs(m_frame->timeMs, AutoMyAim::SteadyMs()) > 1000 ? nullptr : m_frame.get();
 }
 
-// Render thread, every frame. Every game read (inventory listing, monster
-// snapshot, terrain, buffs) happens on the worker (game/AimWorker.h); this only
-// reads keys and cheap host scalars, re-projects the target the worker chose
-// (the camera moved since its snapshot) and sends the cursor move.
+// Render thread, every frame. The expensive game reads (inventory listing, monster
+// snapshot, terrain, buffs) happen on the worker (game/AimWorker.h); this only reads
+// keys and cheap host scalars, re-projects the target the worker chose (the camera
+// moved since its snapshot) and sends the cursor move.
 void AutoMyAimPlugin::FrameTick() {
     if (!HostCompatible()) return;
+    if (m_saveGuard.RetryDue(NowMs())) SaveSettings();
     const unsigned long long now = AutoMyAim::SteadyMs();  // the worker's clock
     if (m_waitReleaseVk != 0 && !PfInput::IsKeyDown(m_waitReleaseVk)) m_waitReleaseVk = 0;
     const bool keyJustBound = m_waitReleaseVk != 0;
 
-    const bool foreground = ctx()->Game.IsForeground();
-    const bool menu = ctx()->Game.IsMenuVisible();
+    const HWND game = ctx()->Game.GetGameWindow();
+    const PfInput::Front front = PfInput::FrontWindow(game);
+    PfGates::TickFacts facts;
+    facts.gameFront = front == PfInput::Front::Game;
+    facts.programFront = front == PfInput::Front::Program;
+    facts.hostFront = facts.programFront && ctx()->Game.IsForeground();
+    facts.inGame = ctx()->Game.IsInGame();
+    facts.menuOpen = ctx()->Game.IsMenuVisible();
+    facts.hostBusy = ctx()->Game.IsHostAutomationActive();
+    const PfGates::TickStop stop = PfGates::DecideTick(facts);
 
-    // Toggle: edge-triggered, never while a just-bound key is still held, never
-    // while the POEFixer menu (where keys are bound) has the keyboard.
-    const bool toggleDown = foreground && !menu && !keyJustBound && PfInput::IsKeyDown(m_settings.toggleKey);
-    if (toggleDown && !m_togglePrev) m_toggled = !m_toggled;
+    // Toggle on the press itself, never for a just-bound key that is still held, nor
+    // while the POEFixer menu (where keys are bound) or another window has the
+    // keyboard: a key held on the way back to the game does not toggle.
+    const bool toggleDown = PfInput::IsKeyDown(m_settings.toggleKey);
+    if (toggleDown && !m_togglePrev && facts.Playing() && !facts.menuOpen && !keyJustBound) m_toggled = !m_toggled;
     m_togglePrev = toggleDown;
 
-    const bool held = foreground && PfInput::IsKeyDown(m_settings.aimKey);
-    const bool inGame = foreground && ctx()->Game.IsInGame();
-    const bool armed = inGame && !menu;
-    m_worker.Heartbeat(armed, !keyJustBound && (m_toggled || held));
+    const bool held = front != PfInput::Front::Other && PfInput::IsKeyDown(m_settings.aimKey);
+    m_worker.Heartbeat(stop == PfGates::TickStop::None, !keyJustBound && (m_toggled || held));
 
     if (keyJustBound) { SetIdle(State::Binding); return; }
     if (!m_toggled && !held) { SetIdle(State::Off); return; }
-    if (!inGame) { SetIdle(State::NotInGame); return; }
-    if (menu) { SetIdle(State::MenuOpen); return; }
+    switch (stop) {
+        case PfGates::TickStop::NotInGame: SetIdle(State::NotInGame); return;
+        case PfGates::TickStop::MenuOpen:  SetIdle(State::MenuOpen); return;
+        case PfGates::TickStop::HostBusy:  SetIdle(State::HostBusy); return;
+        case PfGates::TickStop::None:      break;
+    }
 
     const unsigned long long interval = static_cast<unsigned long long>(
         std::max(m_settings.actionIntervalMs, AutoMyAimConfig::kActionIntervalMinMs));
@@ -197,13 +209,12 @@ void AutoMyAimPlugin::FrameTick() {
     m_lastAction = now;
 
     if (m_settings.pauseWhilePicking && m_pickBusy.IsBusy()) { SetIdle(State::Picking); return; }
-    // Fail safe: until the worker has read a fresh inventory listing, a panel
-    // counts as open.
+    // Fail safe: an unread or stale listing counts as open (common/PanelGate.h).
     if (m_settings.gatePanelOpen && m_worker.PanelOpen(now)) { SetIdle(State::PanelOpen); return; }
 
     const std::shared_ptr<const AutoMyAim::AimFrame> frame = m_worker.Latest();
     const unsigned long long maxAge = std::max(kFrameMaxAgeMs, interval * 4);
-    if (!frame || now < frame->timeMs || now - frame->timeMs > maxAge) {
+    if (!frame || PfGates::AgeMs(frame->timeMs, now) > maxAge) {
         // No fresh pass yet (the key was just pressed or the worker is behind).
         SetIdle(State::NoTarget);
         return;
@@ -221,6 +232,8 @@ void AutoMyAimPlugin::FrameTick() {
     }
     switch (frame->result) {
         case AutoMyAim::AimFrame::Result::NotInGame: SetIdle(State::NotInGame); return;
+        case AutoMyAim::AimFrame::Result::Paused:    SetIdle(State::GamePaused); return;
+        case AutoMyAim::AimFrame::Result::TreeOpen:  SetIdle(State::TreeOpen); return;
         case AutoMyAim::AimFrame::Result::Dead:      SetIdle(State::Dead); return;
         case AutoMyAim::AimFrame::Result::NoTarget:  SetIdle(State::NoTarget); return;
         case AutoMyAim::AimFrame::Result::Aiming:    break;
@@ -271,8 +284,7 @@ void AutoMyAimPlugin::FrameTick() {
     ax = std::clamp(ax, margin, disp.Width - margin);
     ay = std::clamp(ay, margin, disp.Height - margin);
 
-    PfInput::MoveCursorClient(ctx()->Game.GetGameWindow(), static_cast<int>(std::lround(ax)),
-                              static_cast<int>(std::lround(ay)));
+    PfInput::MoveCursorClient(game, static_cast<int>(std::lround(ax)), static_cast<int>(std::lround(ay)));
     m_curTarget = target;
     m_hasTarget = true;
     m_state = State::Aiming;
@@ -285,6 +297,6 @@ extern "C" PLUGIN_API void DestroyPlugin(PluginSDK::Plugin* p) { delete p; }
 POEFIXER_PLUGIN_INFO(
     "AutoMyAim",
     "Auto My Aim",
-    "1.1.4",
+    "1.1.5",
     "Omer Faruk ARPA, POEFixer",
     "Moves the cursor onto the best monster near you while you hold a key or after a toggle, so skills cast at it; line of sight, rarity and life priority.")

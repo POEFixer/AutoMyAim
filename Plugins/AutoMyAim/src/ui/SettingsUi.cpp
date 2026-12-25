@@ -1,8 +1,6 @@
-// SettingsUi.cpp - Auto My Aim settings tab (drawn below the host's plugin
-// header, which owns the Enabled checkbox and the version), built with the
-// POEFixer plugin kit (PluginUi.h): cards per topic, one measured label column
-// per card, wrapped tooltips, dimmed dependents. Every text is a key of
-// lang/en.json (UiText.h), looked up as the tab is drawn.
+// SettingsUi.cpp - Auto My Aim settings tab, drawn below the host's plugin header
+// (which owns the Enabled checkbox and the version) with the POEFixer plugin kit
+// (PluginUi.h). Every text is a key of lang/en.json (UiText.h).
 #include "../AutoMyAimPlugin.h"
 
 #include "../../../../POEFixer/imgui/IconsFontAwesome6.h"
@@ -29,8 +27,7 @@ namespace I18n = PluginSDK::I18n;
 namespace {
 ImU32 U32(const ImVec4& c) { return ImGui::ColorConvertFloat4ToU32(c); }
 
-// The kit's warning amber is made for dark themes; on a light window it is
-// too faint for text, so it is darkened there.
+// The kit's warning amber is too faint for text on a light window.
 ImVec4 ReadableWarning(const PluginUi::Palette& pal) {
     const ImVec4 bg = ImGui::GetStyleColorVec4(ImGuiCol_WindowBg);
     const float luma = 0.2126f * bg.x + 0.7152f * bg.y + 0.0722f * bg.z;
@@ -88,9 +85,9 @@ void AutoMyAimPlugin::DrawSettings() {
     ImGui::Spacing();
     ImGui::PopID();
 
-    // Save shortly after an edit completes (not every frame of a drag), so a
-    // crash or a killed process does not lose the change.
-    if (m_dirty && !ImGui::IsAnyItemActive() && ::GetTickCount64() - m_dirtyAt > 600) SaveSettings();
+    // Soon after an edit, so a crash or a killed process does not lose it.
+    const unsigned long long now = ::GetTickCount64();
+    if (m_saveGuard.RetryDue(now) || (m_saveGuard.MayWrite() && m_save.Due(now, 600) && !ImGui::IsAnyItemActive())) SaveSettings();
 }
 
 void AutoMyAimPlugin::DrawHeader() {

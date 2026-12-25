@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.1.5
+
+- Aiming pauses while the Escape menu or the passive tree is open, while another window is in front and while POEFixer itself uses the mouse.
+- A target is found behind a very large pack.
+- The range ring is visible when it is wider than the screen.
+- A settings file that another program holds for a moment is read again and no longer replaced by the defaults.
+
 ## 1.1.4
 
 - Built with the current plugin SDK headers (desktop 398: Path of Exile 2 1.0). Nothing changes in what the plugin does.

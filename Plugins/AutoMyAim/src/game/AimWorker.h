@@ -1,15 +1,11 @@
-// AimWorker.h - Auto My Aim's target worker: every game read of the aim loop
-// runs here, off the render thread. While the aim key is held (or the toggle
-// is on) it takes the monster snapshot, keeps the line-of-sight terrain,
-// weighs the monsters, checks line of sight and buffs, reads the optional
-// target readout (the drawing thread words it) and publishes an immutable AimFrame. While the plugin only
-// waits for its key it keeps the item-panel gate fresh, so the first press
-// already has an answer. The frame tick on the render thread only re-projects
-// the chosen monster and sends the cursor move.
+// AimWorker.h - Auto My Aim's target worker: the expensive game reads of the aim
+// loop run here, off the render thread, and every pass publishes an immutable
+// AimFrame. While the plugin only waits for its key the worker keeps the item-panel
+// gate fresh, so the first press already has an answer.
 //
-// Inputs from the render thread: a heartbeat every frame tick and a copy of
-// the settings on every change. Without a recent heartbeat the worker idles
-// and reads nothing.
+// Inputs from the render thread: a heartbeat every frame tick and a copy of the
+// settings on every change. Without a recent heartbeat the worker idles and reads
+// nothing.
 #pragma once
 
 #include "../../../../POEFixer/plugin_sdk/PluginSDK.h"
@@ -34,8 +30,8 @@
 
 namespace AutoMyAim {
 
-// The aim loop's clock, in ms. GetTickCount64 advances in 15.6 ms steps,
-// which would turn a 16 ms update interval into 31 ms.
+// The aim loop's clock, in ms. GetTickCount64 advances in 15.6 ms steps, which would
+// turn a 16 ms update interval into 31 ms.
 inline unsigned long long SteadyMs() {
     return static_cast<unsigned long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
                                                std::chrono::steady_clock::now().time_since_epoch())
@@ -56,7 +52,7 @@ struct TargetReadout {
 
 // One published pass. Never modified after publication.
 struct AimFrame {
-    enum class Result { NotInGame, Dead, NoTarget, Aiming };
+    enum class Result { NotInGame, Paused, TreeOpen, Dead, NoTarget, Aiming };
 
     uint64_t seq = 0;
     unsigned long long timeMs = 0;  // SteadyMs() when the snapshot was taken
@@ -67,7 +63,7 @@ struct AimFrame {
     float playerWX = 0.f, playerWY = 0.f, playerWZ = 0.f;
     int candidates = 0;             // hostile monsters in range and on screen
     bool terrainLoaded = false;     // line-of-sight terrain available
-    TargetReadout debug;            // target readout (diagnostics option), else not valid
+    TargetReadout debug;            // valid only with the diagnostics option on
 };
 
 class AimWorker {
@@ -104,9 +100,9 @@ public:
         m_settings = std::move(s);
     }
 
-    // Render thread, every frame tick. armed: in game, game in front, POEFixer
-    // menu closed (the panel gate stays fresh). active: armed and the aim key
-    // held or the toggle on (targets are computed).
+    // Render thread, every frame tick. armed: nothing stops the tick
+    // (PfGates::DecideTick); the panel gate stays fresh. active: the aim key is held
+    // or the toggle is on; with armed, targets are computed.
     void Heartbeat(bool armed, bool active) {
         m_beatMs.store(SteadyMs(), std::memory_order_relaxed);
         m_armed.store(armed, std::memory_order_relaxed);
@@ -119,12 +115,8 @@ public:
         return m_frame;
     }
 
-    // Fail-safe item-panel verdict: a listing never read or older than
-    // PanelGate::kStaleMs counts as open.
-    bool PanelOpen(unsigned long long nowMs) const {
-        return PfGates::PanelGate::Verdict(m_panelOpen.load(std::memory_order_acquire),
-                                           m_panelReadAt.load(std::memory_order_acquire), nowMs);
-    }
+    // Fail safe: an unread or stale listing counts as open.
+    bool PanelOpen(unsigned long long nowMs) const { return m_panel.CountsAsOpen(nowMs); }
     uint64_t Faults() const { return m_faults.load(std::memory_order_relaxed); }
 
 private:
@@ -135,9 +127,7 @@ private:
     void ResetState() {
         m_aim.ClearCaches();
         m_rc.Reset();
-        m_gate.Reset();
-        m_panelOpen.store(false, std::memory_order_relaxed);
-        m_panelReadAt.store(0, std::memory_order_release);
+        ForgetPanel();
         m_lastPass = 0;
         m_lastGridPoll = 0;
         m_area = ~0ull;
@@ -149,6 +139,13 @@ private:
         m_frame.reset();
     }
 
+    // Drops the panel gate: the next armed tick asks for a new listing, and until
+    // it is read a panel counts as open.
+    void ForgetPanel() {
+        m_gate.Reset();
+        m_panel.Forget();
+    }
+
     void Loop() {
         for (;;) {
             {
@@ -157,15 +154,14 @@ private:
             }
             // This is the plugin's own thread: the host's SEH bridge guards only
             // host -> plugin calls, so a structured fault or a C++ exception here
-            // would end the whole program. Every tick is guarded twice and a
-            // faulting tick costs only that pass (and a one-second pause).
+            // would end the whole program. Every tick is guarded against both; a
+            // faulting one costs that pass and a one-second pause.
             if (TickSEH(this) == 0) {
                 m_faults.fetch_add(1, std::memory_order_relaxed);
                 m_aim.ClearCaches();
                 m_rc.Reset();
                 m_lastGridPoll = 0;
-                m_gate.Reset();
-                m_panelReadAt.store(0, std::memory_order_release);
+                ForgetPanel();
                 m_backoffUntil = SteadyMs() + 1000;
             }
             const unsigned long long now = SteadyMs();
@@ -197,7 +193,7 @@ private:
     }
 
     bool Fresh(unsigned long long now) const {
-        return now - m_beatMs.load(std::memory_order_relaxed) < kHeartbeatTimeoutMs;
+        return PfGates::AgeMs(m_beatMs.load(std::memory_order_relaxed), now) < kHeartbeatTimeoutMs;
     }
     bool IsArmed(unsigned long long now) const { return m_armed.load(std::memory_order_relaxed) && Fresh(now); }
     bool IsActive(unsigned long long now) const { return m_active.load(std::memory_order_acquire) && Fresh(now); }
@@ -207,10 +203,9 @@ private:
         if (now < m_backoffUntil || !m_ctx) return;
         if (!IsArmed(now)) {
             if (m_wasArmed) {
-                // A pending scan request would be read as fresh on return:
-                // forget it (the gate starts again with a new request).
-                m_gate.Reset();
-                m_panelReadAt.store(0, std::memory_order_release);
+                // A scan request still pending from before the pause would be read as
+                // fresh on return.
+                ForgetPanel();
                 m_wasArmed = false;
             }
             return;
@@ -228,10 +223,8 @@ private:
         if (cfg->gatePanelOpen) {
             StepPanelGate(now, active);
         } else if (m_gate.LastReadAt() != 0 || m_gate.Pending()) {
-            // Gate switched off: drop its state, so switching it on again
-            // starts from "not read yet" (counts as open) with a new request.
-            m_gate.Reset();
-            m_panelReadAt.store(0, std::memory_order_release);
+            // Gate switched off: switched on again it must start from "not read yet".
+            ForgetPanel();
         }
         if (!active) return;
         // The render tick pauses on an open panel anyway: no snapshot for it.
@@ -253,8 +246,7 @@ private:
             case PfGates::PanelGate::Step::ReadListing: {
                 const bool open = PfGates::AnyItemPanelOpen(m_ctx);
                 m_gate.OnRead(now, open);
-                m_panelOpen.store(open, std::memory_order_relaxed);
-                m_panelReadAt.store(now, std::memory_order_release);
+                m_panel.Store(open, now);
                 break;
             }
             case PfGates::PanelGate::Step::Wait:
@@ -265,12 +257,19 @@ private:
     void Pass(const AutoMyAimConfig::Settings& cfg, unsigned long long now) {
         auto frame = std::make_shared<AimFrame>();
         frame->timeMs = now;
-        // Player + monsters only: the host drops every other entity before
-        // copying its strings, which is most of the cost of a full snapshot.
+        // Player and monsters only: the host drops every other entity before copying
+        // its strings, which is most of the cost of a full snapshot.
         const PluginSDK::Snapshot snap = m_ctx->Game.GetSnapshot(PluginSDK::EntityType::Monster);
         frame->areaCounter = snap.AreaChangeCounter;
         if (snap.State != PluginSDK::GameState::InGame || !snap.Player.IsValid) {
             frame->result = AimFrame::Result::NotInGame;
+            Publish(std::move(frame));
+            return;
+        }
+        // The state stays InGame under the game's Escape menu and the passive tree, and
+        // the monsters keep their places behind both; the cursor is the player's there.
+        if (snap.IsPaused || snap.IsSkillTreeVisible) {
+            frame->result = snap.IsPaused ? AimFrame::Result::Paused : AimFrame::Result::TreeOpen;
             Publish(std::move(frame));
             return;
         }
@@ -366,8 +365,7 @@ private:
     // Outputs.
     mutable std::mutex m_outMutex;
     std::shared_ptr<const AimFrame> m_frame;
-    std::atomic<bool> m_panelOpen{false};
-    std::atomic<unsigned long long> m_panelReadAt{0};
+    PfGates::PanelReading m_panel;
     std::atomic<uint64_t> m_faults{0};
 
     // Worker-thread state.

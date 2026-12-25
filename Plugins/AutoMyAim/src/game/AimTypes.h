@@ -12,7 +12,6 @@ struct Target {
     float     distance = 0.f;
     float     weight = 0.f;
     int       rarity = 0;
-    bool      onScreen = false;
     uintptr_t buffsAddr = 0;
     uintptr_t targetableAddr = 0;
 };

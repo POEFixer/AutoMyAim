@@ -1,19 +1,31 @@
 // Win32Input.h - cursor and click input for Auto My Aim and Pick My Loot (the
 // two copies are identical).
 //
-// World-to-screen coordinates from the host are relative to the game window's
-// client area (the overlay covers exactly that area). SendInput needs absolute
-// desktop coordinates, so every call converts through ClientToScreen first:
-// the original plugins assumed the game sat at the desktop origin and aimed
-// wrongly in windowed mode or on a second monitor.
+// The host's WorldToScreen answers in the game window's client area, SendInput needs
+// absolute desktop coordinates: without the ClientToScreen step the cursor lands in
+// the wrong place in windowed mode and on a second monitor.
 #pragma once
 
 #include <Windows.h>
 
 namespace PfInput {
 
-// Client point of the game window -> desktop point. Without a window the point
-// is passed through (borderless fullscreen at the origin behaves the same).
+// Whose window has the focus right now. The host's Game.IsForeground() is up to
+// 100 ms old and also true for POEFixer's own menu and overlay, so input gated on it
+// alone can land in the window the player just switched to.
+enum class Front { Game, Program, Other };
+
+inline Front FrontWindow(HWND game) {
+    const HWND front = ::GetForegroundWindow();
+    if (!front) return Front::Other;
+    if (front == game) return Front::Game;
+    DWORD pid = 0;
+    ::GetWindowThreadProcessId(front, &pid);
+    return pid == ::GetCurrentProcessId() ? Front::Program : Front::Other;
+}
+
+// Without a window the point is passed through (right for borderless fullscreen at
+// the desktop origin).
 inline POINT ClientToDesktop(HWND game, int x, int y) {
     POINT p{x, y};
     if (game) ::ClientToScreen(game, &p);
@@ -33,7 +45,6 @@ inline void NormalizeAbsolute(POINT desk, LONG& nx, LONG& ny) {
     ny = static_cast<LONG>((static_cast<long long>(desk.y - vsY) * 65535 + dh / 2) / dh);
 }
 
-// Move the cursor to a desktop point.
 inline void MoveCursorDesktop(POINT desk) {
     INPUT in{};
     in.type = INPUT_MOUSE;
@@ -42,7 +53,6 @@ inline void MoveCursorDesktop(POINT desk) {
     ::SendInput(1, &in, sizeof(INPUT));
 }
 
-// Move the cursor to a point of the game's client area.
 inline void MoveCursorClient(HWND game, int x, int y) {
     MoveCursorDesktop(ClientToDesktop(game, x, y));
 }

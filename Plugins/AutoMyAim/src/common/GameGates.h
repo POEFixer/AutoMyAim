@@ -8,6 +8,34 @@
 
 namespace PfGates {
 
+// What stops a frame tick before it looks at any target, in the order the
+// status names it. With the POEFixer menu in front the reason is the menu, not
+// "waiting for the game".
+enum class TickStop { None, NotInGame, MenuOpen, HostBusy };
+
+struct TickFacts {
+    bool gameFront = false;     // the game window itself is in front (PfInput::FrontWindow)
+    bool programFront = false;  // a window of POEFixer's process is (PfInput::FrontWindow)
+    bool hostFront = false;     // Game.IsForeground(): the game, or POEFixer's menu or overlay
+    bool inGame = false;
+    bool menuOpen = false;      // the POEFixer menu is shown
+    bool hostBusy = false;      // POEFixer drives the game's input (trade, stash trip, crafting)
+
+    // The player is playing: the game is in front, or POEFixer's overlay over it,
+    // which keeps the focus after a click on it or in the menu and lets the mouse
+    // through to the game. hostFront is up to 100 ms old, so it never vouches for a
+    // window of another program, and it is false for a file dialog of POEFixer.
+    bool Playing() const { return gameFront || (programFront && hostFront); }
+};
+
+inline TickStop DecideTick(const TickFacts& f) {
+    if (!f.inGame || (!f.gameFront && !f.programFront)) return TickStop::NotInGame;
+    if (f.menuOpen) return TickStop::MenuOpen;
+    if (!f.Playing()) return TickStop::NotInGame;
+    if (f.hostBusy) return TickStop::HostBusy;
+    return TickStop::None;
+}
+
 // Grid cells -> world units (TileToWorld 250 / TileToGrid 23).
 inline constexpr float kGridToWorld = 250.0f / 23.0f;
 
@@ -17,9 +45,8 @@ inline bool IsServerModEntity(const std::wstring& path) {
     return path.size() >= n && path.compare(0, n, kPrefix) == 0;
 }
 
-// A living hostile monster that can actually be fought: not friendly, not a
-// hidden pinnacle boss, not a "useless" helper entity and not a server-side
-// monster-mod carrier.
+// A living hostile monster that can be fought. "Useless" is the host's state for
+// helper entities; a MonsterMods path is a server-side carrier of monster modifiers.
 inline bool IsHostileMonster(const PluginSDK::Entity& e) {
     if (!e.IsValid) return false;
     if (e.EntityType != PluginSDK::EntityType::Monster) return false;
@@ -36,11 +63,10 @@ inline bool PlayerDead(const PluginSDK::Snapshot& snap) {
     return snap.Vitals.IsValid && snap.Vitals.MaxHP > 0 && snap.Vitals.CurrentHP <= 0;
 }
 
-// An item panel (inventory, stash, vendor, ...) is open: a visible item grid of
-// at least 40 cells. Enumerates the host's inventories (with their items: not
-// for the render thread). The host refreshes that listing only when a scan is
-// requested (Inventory.Scan), so call it through PanelGate.h, which requests
-// the scans and treats a listing that is not fresh as open.
+// An item panel (inventory, stash, vendor, ...) is open: a visible item grid of at
+// least 40 cells. Copies the host's inventories with their items, so never on the
+// render thread. The host refreshes that listing only when a scan is requested:
+// call it through the PanelGate (PanelGate.h).
 inline bool AnyItemPanelOpen(const PluginSDK::Context* ctx) {
     if (!ctx) return false;
     for (const auto& inv : ctx->Inventory.GetAll()) {

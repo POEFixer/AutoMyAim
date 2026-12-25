@@ -1,6 +1,6 @@
-// AutoMyAimPlugin.h - the Auto My Aim plugin: while the aim key is held (or
-// the toggle is on) it moves the cursor onto the best nearby monster so skills
-// cast at it. It only moves the cursor; the player still casts.
+// AutoMyAimPlugin.h - the Auto My Aim plugin: while the aim key is held (or the
+// toggle is on) it moves the cursor onto the best nearby monster. It only moves the
+// cursor; the player still casts.
 #pragma once
 
 #include "../../../POEFixer/plugin_sdk/PluginSDK.h"
@@ -26,14 +26,17 @@ public:
     void DrawSettings() override;
 
 private:
-    // Why the aim is or is not moving the cursor right now (drives the status
-    // chip and the settings header; StateText is its text in the program language).
+    // Why the aim is or is not moving the cursor right now (status chip and settings
+    // header).
     enum class State {
         Off,            // neither held nor toggled
         Binding,        // a key was just bound and is still held
         NotInGame,      // loading, not foreground, or not in game
         MenuOpen,       // the POEFixer menu is shown
+        HostBusy,       // POEFixer drives the game's input itself
         PanelOpen,      // an item panel (inventory, stash, vendor) is open
+        GamePaused,     // the game's Escape menu
+        TreeOpen,       // the passive tree
         Picking,        // Pick My Loot owns the cursor
         Dead,
         NoTarget,
@@ -45,9 +48,7 @@ private:
     void EnsureLoaded();
     void MarkDirty();
     // The settings file was locked at load: read it again, adopt it if it reads.
-    void RetrySettingsLoad(const std::filesystem::path& dir);
-    // Hands the worker a copy of the current settings.
-    void PushSettings();
+    void PushSettings();  // to the worker, as a copy
     // A key setting changed: save it, and ignore that key until it is released
     // (binding the toggle key must not also toggle).
     void OnKeyBound(int vk);
@@ -56,10 +57,10 @@ private:
     float Rnd01();
     // A fresh worker frame (the overlay and diagnostics use it), else nullptr.
     const AutoMyAim::AimFrame* FreshFrame() const;
-    // The last target readout as text in the program language (drawing thread).
+    // In the program language; drawing thread only.
     std::string TargetDebugText() const;
 
-    // A worker frame older than this (or than four update intervals) is not acted on.
+    // A worker frame older than this and than four update intervals is not acted on.
     static constexpr unsigned long long kFrameMaxAgeMs = 150;
 
     // Overlay (ui/Overlay.cpp).
@@ -78,13 +79,12 @@ private:
 
     AutoMyAimConfig::Settings       m_settings;
     PfIo::SaveGuard                 m_saveGuard;
+    PfIo::SaveTimer                 m_save;
     PoeFixerIpc::PickBusyChannel    m_pickBusy;
     PluginSDK::EventsService::Token m_frameTok;
 
     bool  m_loaded = false;
     bool  m_enabled = false;
-    bool  m_dirty = false;
-    unsigned long long m_dirtyAt = 0;
 
     State m_state = State::Off;
     bool  m_toggled = false;
