@@ -57,7 +57,9 @@ off with that setup.
 - *Pause while Pick My Loot picks up items* - the two plugins never fight over
   the cursor (the badge shows whether the shared link is ready).
 - Aiming always pauses while the POEFixer menu is open, during loading screens,
-  while the game window is not in front and while you are dead.
+  while the game window is not in front, while the game's Escape menu or the
+  passive tree is open, while POEFixer itself uses the mouse (trade, stash,
+  crafting) and while you are dead.
 
 **Display**
 - *Show status and target marker* - a small status chip (corner, size and
