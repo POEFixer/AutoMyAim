@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.6
+
+- Built with the plugin SDK headers of POEFixer 438. Nothing changes in what the plugin does.
+
 ## 1.1.5
 
 - Aiming pauses while the Escape menu or the passive tree is open, while another window is in front and while POEFixer itself uses the mouse.

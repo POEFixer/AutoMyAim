@@ -1,6 +1,6 @@
 # Auto My Aim
 
-Current version: 1.1.5
+Current version: 1.1.6
 
 Requires POE2Fixer 364 or newer.
 
